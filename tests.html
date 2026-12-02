@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GORRAS POS — Pruebas Unitarias (T1–T8)</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 760px;
+      margin: 24px auto;
+      padding: 0 16px;
+      background: #f3f4f6;
+      color: #111827;
+      font-size: 17px;
+    }
+    .test-row {
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 10px;
+      border-left: 8px solid #6b7280;
+    }
+    .test-row.pass { border-left-color: #15803d; }
+    .test-row.fail { border-left-color: #b91c1c; background: #fef2f2; }
+    .tag { font-weight: 800; margin-right: 8px; }
+    .pass .tag { color: #15803d; }
+    .fail .tag { color: #b91c1c; }
+    .summary { font-size: 20px; font-weight: 800; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <h1>Pruebas Automatizadas — GORRAS POS v1.0</h1>
+  <div class="summary" id="summary">Ejecutando...</div>
+  <div id="results"></div>
+
+  <script src="app.js"></script>
+  <script>
+    window.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("topbar")?.remove();
+      document.getElementById("appMain")?.remove();
+      document.getElementById("voidModal")?.remove();
+      runTests();
+    });
+
+    function assertEqual(actual, expected, msg) {
+      if (actual !== expected) {
+        throw new Error(`${msg}: esperado ${JSON.stringify(expected)}, obtenido ${JSON.stringify(actual)}`);
+      }
+    }
+
+    async function runTests() {
+      const resultsEl = document.getElementById("results");
+      const cases = [];
+
+      function test(id, title, fn) {
+        cases.push({ id, title, fn });
+      }
+
+      test("T1", "Costo real del lote (10 a $120 + $50 envío = $125.00 c/u)", () => {
+        const unitCents = calcularCostoUnitarioReal(10, 12000, 5000);
+        assertEqual(unitCents, 12500, "Costo unitario en centavos");
+        assertEqual(formatMXN(unitCents), "$125.00", "Formato MXN");
+      });
+
+      test("T2", "Venta simple con reparto 50/50", () => {
+        const lote1 = {
+          id: "b1",
+          fecha: "2026-01-01",
+          createdAt: "2026-01-01T10:00:00Z",
+          productoId: "p1",
+          cantidad: 10,
+          precioUnitarioCents: 12000,
+          gastosExtraCents: 5000,
+          costoUnitarioCents: 12500,
+          totalLoteCents: 125000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+        const fifo = consumirFIFOProducto([lote1], [], "p1", 1);
+        const det = calcularDetalleVenta(
+          [{ productoId: "p1", cantidad: 1, precioUnitarioVentaCents: 25000 }],
+          fifo.costoAplicadoCents,
+          50
+        );
+        assertEqual(det.recompraCents, 12500, "Recompra");
+        assertEqual(det.utilidadCents, 12500, "Utilidad");
+        assertEqual(det.vendedorCents, 6250, "Vendedor");
+        assertEqual(det.inversionistaUtilidadCents, 6250, "Inversionista utilidad");
+        assertEqual(det.entregarInversionistaCents, 18750, "Entregar al inversionista");
+      });
+
+      test("T3", "PEPS / FIFO entre dos lotes y remanente", () => {
+        const loteA = {
+          id: "a",
+          fecha: "2026-01-01",
+          createdAt: "2026-01-01T08:00:00Z",
+          productoId: "p1",
+          cantidad: 2,
+          precioUnitarioCents: 10000,
+          gastosExtraCents: 0,
+          costoUnitarioCents: 10000,
+          totalLoteCents: 20000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+        const loteB = {
+          id: "b",
+          fecha: "2026-01-02",
+          createdAt: "2026-01-02T08:00:00Z",
+          productoId: "p1",
+          cantidad: 3,
+          precioUnitarioCents: 13000,
+          gastosExtraCents: 0,
+          costoUnitarioCents: 13000,
+          totalLoteCents: 39000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+        const res = consumirFIFOProducto([loteA, loteB], [], "p1", 3);
+        assertEqual(res.costoAplicadoCents, 33000, "Costo aplicado ($330.00)");
+        const bPart = res.breakdown.find((x) => x.loteId === "b");
+        assertEqual(bPart.restanteLote, 2, "Quedan 2 del lote B");
+      });
+
+      test("T4", "Bloqueo por sobreventa", () => {
+        const lote = {
+          id: "s1",
+          fecha: "2026-01-01",
+          createdAt: "2026-01-01T08:00:00Z",
+          productoId: "p1",
+          cantidad: 2,
+          precioUnitarioCents: 10000,
+          gastosExtraCents: 0,
+          costoUnitarioCents: 10000,
+          totalLoteCents: 20000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+        let threw = false;
+        try {
+          consumirFIFOProducto([lote], [], "p1", 3);
+        } catch (_) {
+          threw = true;
+        }
+        assertEqual(threw, true, "Debe rechazar venta mayor a existencia");
+        const stocks = calcularExistenciasPorProducto([lote], []);
+        assertEqual(stocks["p1"], 2, "Existencia intacta en 2");
+      });
+
+      test("T5", "Anulación restaura existencia, utilidad y fondo de recompra", () => {
+        const lote = {
+          id: "b1",
+          fecha: "2026-01-01",
+          createdAt: "2026-01-01T08:00:00Z",
+          productoId: "p1",
+          cantidad: 10,
+          precioUnitarioCents: 12000,
+          gastosExtraCents: 5000,
+          costoUnitarioCents: 12500,
+          totalLoteCents: 125000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+        const ventaAnulada = {
+          id: "v1",
+          fecha: "2026-01-02",
+          createdAt: "2026-01-02T09:00:00Z",
+          estado: "ANULADA",
+          items: [{ productoId: "p1", cantidad: 1, precioUnitarioVentaCents: 25000 }],
+          totalCobradoCents: 25000,
+          costoAplicadoCents: 12500,
+          recompraCents: 12500,
+          utilidadCents: 12500
+        };
+        const stocks = calcularExistenciasPorProducto([lote], [ventaAnulada]);
+        assertEqual(stocks["p1"], 10, "Existencia restaurada a 10");
+        const fondo = calcularFondoRecompra([ventaAnulada], [lote]);
+        assertEqual(fondo, 0, "Fondo de recompra $0");
+        const activeSales = [ventaAnulada].filter((s) => s.estado === "ACTIVA");
+        const utilPeriodo = activeSales.reduce((a, s) => a + s.utilidadCents, 0);
+        assertEqual(utilPeriodo, 0, "Utilidad del periodo $0");
+      });
+
+      test("T6", "Compra desde FONDO_RECOMPRA ajusta fondo sin alterar total invertido", () => {
+        const lote1 = {
+          id: "b1",
+          fecha: "2026-01-01",
+          createdAt: "2026-01-01T08:00:00Z",
+          productoId: "p1",
+          cantidad: 10,
+          precioUnitarioCents: 12000,
+          gastosExtraCents: 5000,
+          costoUnitarioCents: 12500,
+          totalLoteCents: 125000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+        const ventaT2 = {
+          id: "v2",
+          fecha: "2026-01-02",
+          createdAt: "2026-01-02T09:00:00Z",
+          estado: "ACTIVA",
+          items: [{ productoId: "p1", cantidad: 1, precioUnitarioVentaCents: 25000 }],
+          totalCobradoCents: 25000,
+          costoAplicadoCents: 12500,
+          recompraCents: 12500,
+          utilidadCents: 12500
+        };
+        const compraFondo = {
+          id: "b2",
+          fecha: "2026-01-03",
+          createdAt: "2026-01-03T09:00:00Z",
+          productoId: "p1",
+          cantidad: 1,
+          precioUnitarioCents: 10000,
+          gastosExtraCents: 0,
+          costoUnitarioCents: 10000,
+          totalLoteCents: 10000,
+          origenDinero: "FONDO_RECOMPRA",
+          estado: "ACTIVA"
+        };
+        const fondo = calcularFondoRecompra([ventaT2], [lote1, compraFondo]);
+        const invertido = calcularTotalInvertido([lote1, compraFondo]);
+        assertEqual(fondo, 2500, "Fondo de recompra = $25.00");
+        assertEqual(invertido, 125000, "Total invertido sin cambios ($1,250.00)");
+      });
+
+      test("T7", "Residuo de centavos asignado a la última pieza (3 por $100.00)", () => {
+        const lote100 = {
+          id: "lot100",
+          fecha: "2026-01-01",
+          createdAt: "2026-01-01T08:00:00Z",
+          productoId: "p1",
+          cantidad: 3,
+          precioUnitarioCents: 3333,
+          gastosExtraCents: 1,
+          costoUnitarioCents: 3333,
+          totalLoteCents: 10000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+
+        const r1 = consumirFIFOProducto([lote100], [], "p1", 1);
+        assertEqual(r1.costoAplicadoCents, 3333, "Pieza 1 = $33.33");
+
+        const s1 = {
+          id: "s1",
+          fecha: "2026-01-02",
+          createdAt: "2026-01-02T09:00:00Z",
+          estado: "ACTIVA",
+          items: [{ productoId: "p1", cantidad: 1 }]
+        };
+        const r2 = consumirFIFOProducto([lote100], [s1], "p1", 1);
+        assertEqual(r2.costoAplicadoCents, 3333, "Pieza 2 = $33.33");
+
+        const s2 = {
+          id: "s2",
+          fecha: "2026-01-02",
+          createdAt: "2026-01-02T09:05:00Z",
+          estado: "ACTIVA",
+          items: [{ productoId: "p1", cantidad: 1 }]
+        };
+        const r3 = consumirFIFOProducto([lote100], [s1, s2], "p1", 1);
+        assertEqual(r3.costoAplicadoCents, 3334, "Pieza 3 (última) = $33.34");
+
+        const suma = r1.costoAplicadoCents + r2.costoAplicadoCents + r3.costoAplicadoCents;
+        assertEqual(suma, 10000, "Suma exacta = $100.00");
+      });
+
+      test("T8", "Respaldo JSON exportar, borrar e importar con totales idénticos", async () => {
+        await dbClearAll();
+        const u1 = { id: "u1", nombre: "Inv", rol: "INVERSIONISTA", pinHash: hashPin("1111") };
+        const u2 = { id: "u2", nombre: "Ven", rol: "VENDEDOR", pinHash: hashPin("2222") };
+        const prod = { id: "pr1", nombre: "Gorra Test", modeloColor: "Roja", fotoDataUrl: "", precioSugeridoCents: 20000, stockMinimo: 1, activo: true };
+        const buy = {
+          id: "pu1",
+          fecha: "2026-02-01",
+          createdAt: "2026-02-01T10:00:00Z",
+          productoId: "pr1",
+          cantidad: 4,
+          precioUnitarioCents: 10000,
+          gastosExtraCents: 0,
+          costoUnitarioCents: 10000,
+          totalLoteCents: 40000,
+          origenDinero: "INVERSION_NUEVA",
+          estado: "ACTIVA"
+        };
+        const sale = {
+          id: "sa1",
+          fecha: "2026-02-02",
+          createdAt: "2026-02-02T10:00:00Z",
+          estado: "ACTIVA",
+          items: [{ productoId: "pr1", cantidad: 2, precioUnitarioVentaCents: 20000 }],
+          totalCobradoCents: 40000,
+          costoAplicadoCents: 20000,
+          recompraCents: 20000,
+          utilidadCents: 20000,
+          reparto: { vendedorCents: 10000, inversionistaUtilidadCents: 10000, entregarInversionistaCents: 30000 }
+        };
+
+        await dbPut("users", u1);
+        await dbPut("users", u2);
+        await dbPut("products", prod);
+        await dbPut("purchases", buy);
+        await dbPut("sales", sale);
+        await dbPut("settings", { id: "main", sellerPct: 50 });
+
+        await loadAllData();
+        const beforeFondo = calcularFondoRecompra(state.sales, state.purchases);
+        const beforeInv = calcularTotalInvertido(state.purchases);
+        const beforeVal = calcularInventarioValorizado(state.products, state.purchases, state.sales).totalCents;
+
+        const backupJson = JSON.stringify({
+          users: state.users,
+          products: state.products,
+          purchases: state.purchases,
+          sales: state.sales,
+          settings: [state.settings],
+          settlements: state.settlements
+        });
+
+        await dbClearAll();
+        await loadAllData();
+        assertEqual(state.sales.length, 0, "Datos borrados");
+
+        const restored = JSON.parse(backupJson);
+        for (const x of restored.users) await dbPut("users", x);
+        for (const x of restored.products) await dbPut("products", x);
+        for (const x of restored.purchases) await dbPut("purchases", x);
+        for (const x of restored.sales) await dbPut("sales", x);
+        for (const x of restored.settings) await dbPut("settings", x);
+        for (const x of restored.settlements) await dbPut("settlements", x);
+
+        await loadAllData();
+        assertEqual(calcularFondoRecompra(state.sales, state.purchases), beforeFondo, "Fondo idéntico");
+        assertEqual(calcularTotalInvertido(state.purchases), beforeInv, "Total invertido idéntico");
+        assertEqual(
+          calcularInventarioValorizado(state.products, state.purchases, state.sales).totalCents,
+          beforeVal,
+          "Inventario valorizado idéntico"
+        );
+      });
+
+      let passed = 0;
+      for (const c of cases) {
+        const div = document.createElement("div");
+        try {
+          await c.fn();
+          passed++;
+          div.className = "test-row pass";
+          div.innerHTML = `<span class="tag">[PASS]</span><strong>${c.id}:</strong> ${c.title}`;
+        } catch (err) {
+          div.className = "test-row fail";
+          div.innerHTML = `<span class="tag">[FAIL]</span><strong>${c.id}:</strong> ${c.title}<br/><small>${err.message}</small>`;
+        }
+        resultsEl.appendChild(div);
+      }
+
+      document.getElementById("summary").textContent = `Resultado: ${passed} / ${cases.length} pruebas en PASS`;
+    }
+  </script>
+</body>
+</html>

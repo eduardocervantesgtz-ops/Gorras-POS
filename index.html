@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="description" content="Control de inventario, compras, ventas, utilidad y fondo de recompra para venta de gorras." />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <title>GORRAS POS</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn-icon" id="btnBack" aria-label="Volver">←</button>
+      <div>
+        <div class="app-title" id="screenTitle">GORRAS POS</div>
+        <div class="session-badge" id="sessionInfo">Sin sesión activa</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="offline-pill" id="netStatus">Offline listo</span>
+      <button type="button" class="btn-secondary btn-sm" id="btnLock" style="display:none;">Cambiar</button>
+    </div>
+  </header>
+
+  <main class="container" id="appMain">
+    <!-- CONFIGURACIÓN INICIAL DE 2 USUARIOS -->
+    <section class="screen" id="screenSetup" style="display:none;">
+      <div class="card">
+        <h2>Configuración inicial (2 usuarios)</h2>
+        <p class="muted">Crea las cuentas para operar en este teléfono. Ambos requieren un PIN de 4 dígitos.</p>
+
+        <form id="setupForm">
+          <fieldset class="box">
+            <legend>Usuario 1 — INVERSIONISTA</legend>
+            <label for="invName">Nombre</label>
+            <input type="text" id="invName" required placeholder="Ej. Carlos" maxlength="40" />
+            <label for="invPin">PIN (4 dígitos)</label>
+            <input type="password" id="invPin" inputmode="numeric" pattern="\d{4}" maxlength="4" required placeholder="1234" />
+          </fieldset>
+
+          <fieldset class="box">
+            <legend>Usuario 2 — VENDEDOR</legend>
+            <label for="venName">Nombre</label>
+            <input type="text" id="venName" required placeholder="Ej. Luis" maxlength="40" />
+            <label for="venPin">PIN (4 dígitos)</label>
+            <input type="password" id="venPin" inputmode="numeric" pattern="\d{4}" maxlength="4" required placeholder="5678" />
+          </fieldset>
+
+          <div class="error-box" id="setupError" style="display:none;"></div>
+          <button type="submit" class="btn-primary btn-lg">Guardar usuarios y entrar</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- LOGIN (2 BOTONES GRANDES + PIN) -->
+    <section class="screen" id="screenLogin" style="display:none;">
+      <div class="card">
+        <h2>¿Quién va a operar?</h2>
+        <p class="muted">Selecciona tu usuario e ingresa tu PIN de 4 dígitos.</p>
+        <div class="user-buttons" id="loginUserButtons"></div>
+
+        <div class="pin-panel" id="pinPanel" style="display:none;">
+          <h3 id="pinTargetLabel">PIN</h3>
+          <input type="password" id="pinInput" class="pin-input" inputmode="numeric" pattern="\d{4}" maxlength="4" placeholder="••••" autocomplete="off" />
+          <div class="error-box" id="pinError" style="display:none;"></div>
+          <div class="row-gap">
+            <button type="button" class="btn-primary btn-lg flex-1" id="btnPinSubmit">Entrar</button>
+            <button type="button" class="btn-secondary btn-lg" id="btnPinCancel">Cancelar</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INICIO: 6 MOSAICOS -->
+    <section class="screen" id="screenHome" style="display:none;">
+      <div class="kpi-strip" id="homeKpis"></div>
+      <div class="tiles-grid">
+        <button type="button" class="tile tile-green" data-nav="sell">
+          <span class="tile-icon">💵</span>
+          <span class="tile-label">VENDER</span>
+        </button>
+        <button type="button" class="tile tile-blue" data-nav="buy">
+          <span class="tile-icon">📦</span>
+          <span class="tile-label">COMPRAR</span>
+        </button>
+        <button type="button" class="tile tile-slate" data-nav="inventory">
+          <span class="tile-icon">🧢</span>
+          <span class="tile-label">INVENTARIO</span>
+        </button>
+        <button type="button" class="tile tile-indigo" data-nav="reports">
+          <span class="tile-icon">📊</span>
+          <span class="tile-label">REPORTES</span>
+        </button>
+        <button type="button" class="tile tile-amber" data-nav="settlement">
+          <span class="tile-icon">🤝</span>
+          <span class="tile-label">LIQUIDACIÓN</span>
+        </button>
+        <button type="button" class="tile tile-gray" data-nav="settings">
+          <span class="tile-icon">⚙️</span>
+          <span class="tile-label">AJUSTES</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- VENDER -->
+    <section class="screen" id="screenSell" style="display:none;">
+      <div class="card">
+        <div class="flex-between">
+          <h2>1. Elige gorra (cada toque +1)</h2>
+          <button type="button" class="btn-secondary btn-sm" id="btnClearCart">Limpiar</button>
+        </div>
+        <div class="product-grid" id="sellProductGrid"></div>
+      </div>
+
+      <div class="card" id="cartCard">
+        <h3>Carrito de venta</h3>
+        <div id="cartItems"></div>
+
+        <div class="form-row">
+          <label for="sellDate">Fecha</label>
+          <input type="date" id="sellDate" required />
+        </div>
+
+        <div class="form-row">
+          <label for="sellPayMethod">Método de pago</label>
+          <select id="sellPayMethod">
+            <option value="EFECTIVO">Efectivo</option>
+            <option value="TRANSFERENCIA">Transferencia</option>
+          </select>
+        </div>
+
+        <div class="summary-box" id="sellPreviewBox"></div>
+        <div class="warn-box" id="sellLossWarning" style="display:none;">
+          ⚠️ <strong>¡Alerta! Utilidad negativa (venta bajo costo).</strong> Revisa el precio antes de cobrar.
+          <label class="checkbox-row">
+            <input type="checkbox" id="confirmLossCheck" />
+            <span>Confirmo registrar esta venta con utilidad negativa</span>
+          </label>
+        </div>
+        <div class="error-box" id="sellError" style="display:none;"></div>
+
+        <button type="button" class="btn-charge" id="btnCharge">COBRAR $0.00</button>
+      </div>
+
+      <div class="card" id="saleReceiptCard" style="display:none;">
+        <h3>✅ Venta registrada — Resumen</h3>
+        <div id="saleReceiptContent"></div>
+        <button type="button" class="btn-primary btn-lg mt-12" id="btnNewSale">Nueva venta</button>
+      </div>
+    </section>
+
+    <!-- COMPRAR -->
+    <section class="screen" id="screenBuy" style="display:none;">
+      <div class="card">
+        <h2>Registrar compra (lote)</h2>
+        <form id="buyForm">
+          <div class="form-row">
+            <label for="buyDate">Fecha</label>
+            <input type="date" id="buyDate" required />
+          </div>
+
+          <div class="form-row">
+            <label for="buyProductSelect">Producto</label>
+            <select id="buyProductSelect"></select>
+          </div>
+
+          <div class="box" id="newProductFields" style="display:none;">
+            <h3>Nuevo producto</h3>
+            <label for="newProdName">Nombre (ej. Gorra NY negra)</label>
+            <input type="text" id="newProdName" maxlength="60" />
+            <label for="newProdModelColor">Modelo / Color</label>
+            <input type="text" id="newProdModelColor" maxlength="60" placeholder="Ej. 59FIFTY / Negro" />
+            <label for="newProdSuggestedPrice">Precio de venta sugerido (MXN)</label>
+            <input type="number" id="newProdSuggestedPrice" step="0.01" min="0" placeholder="250.00" />
+            <label for="newProdMinStock">Stock mínimo (alerta)</label>
+            <input type="number" id="newProdMinStock" step="1" min="0" value="2" />
+            <label for="newProdPhoto">Foto opcional (≤200 KB)</label>
+            <input type="file" id="newProdPhoto" accept="image/*" capture="environment" />
+            <div id="newProdPhotoPreview" class="photo-preview"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="form-row">
+              <label for="buyQty">Cantidad (piezas)</label>
+              <input type="number" id="buyQty" min="1" step="1" required placeholder="10" />
+            </div>
+            <div class="form-row">
+              <label for="buyUnitPrice">Precio unitario (MXN)</label>
+              <input type="number" id="buyUnitPrice" min="0" step="0.01" required placeholder="120.00" />
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="form-row">
+              <label for="buyExtraCosts">Gastos extra del lote (MXN)</label>
+              <input type="number" id="buyExtraCosts" min="0" step="0.01" value="0.00" />
+            </div>
+            <div class="form-row">
+              <label for="buyPlace">Lugar / Proveedor</label>
+              <input type="text" id="buyPlace" maxlength="80" placeholder="Ej. Centro / Proveedor X" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label for="buyFunding">Origen del dinero</label>
+            <select id="buyFunding">
+              <option value="INVERSION_NUEVA">Inversión nueva (Inversionista)</option>
+              <option value="FONDO_RECOMPRA">Fondo de recompra</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <label for="buyNote">Nota (opcional)</label>
+            <input type="text" id="buyNote" maxlength="120" placeholder="Detalle del lote" />
+          </div>
+
+          <div class="summary-box" id="buyLiveCostBox">
+            Costo unitario real en vivo: <strong>$0.00</strong>
+          </div>
+
+          <div class="error-box" id="buyError" style="display:none;"></div>
+          <button type="submit" class="btn-primary btn-lg">Guardar compra</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- INVENTARIO -->
+    <section class="screen" id="screenInventory" style="display:none;">
+      <div class="card">
+        <div class="flex-between">
+          <h2>Inventario actual</h2>
+          <button type="button" class="btn-secondary btn-sm" id="btnAddProductQuick">+ Producto</button>
+        </div>
+        <div id="quickAddProductBox" class="box mt-12" style="display:none;">
+          <h3>Alta rápida de producto</h3>
+          <label for="qProdName">Nombre</label>
+          <input type="text" id="qProdName" placeholder="Ej. Gorra Dodgers azul" />
+          <label for="qProdColor">Modelo / Color</label>
+          <input type="text" id="qProdColor" placeholder="Ej. Snapback / Azul" />
+          <label for="qProdPrice">Precio sugerido (MXN)</label>
+          <input type="number" id="qProdPrice" step="0.01" min="0" value="250.00" />
+          <label for="qProdMin">Stock mínimo</label>
+          <input type="number" id="qProdMin" step="1" min="0" value="2" />
+          <label for="qProdPhoto">Foto (≤200 KB)</label>
+          <input type="file" id="qProdPhoto" accept="image/*" capture="environment" />
+          <div id="qProdPhotoPreview" class="photo-preview"></div>
+          <div class="error-box" id="qProdError" style="display:none;"></div>
+          <div class="row-gap mt-12">
+            <button type="button" class="btn-primary btn-lg flex-1" id="btnSaveQuickProd">Guardar producto</button>
+            <button type="button" class="btn-secondary btn-lg" id="btnCancelQuickProd">Cancelar</button>
+          </div>
+        </div>
+        <div id="inventoryList" class="mt-12"></div>
+      </div>
+    </section>
+
+    <!-- REPORTES -->
+    <section class="screen" id="screenReports" style="display:none;">
+      <div class="card">
+        <h2>Reportes</h2>
+        <div class="filter-bar">
+          <button type="button" class="btn-chip active" data-period="HOY">Hoy</button>
+          <button type="button" class="btn-chip" data-period="SEMANA">Semana</button>
+          <button type="button" class="btn-chip" data-period="MES">Mes</button>
+          <button type="button" class="btn-chip" data-period="RANGO">Rango</button>
+        </div>
+        <div class="grid-2 mt-12" id="customRangeBox" style="display:none;">
+          <div>
+            <label for="rangeStart">Desde</label>
+            <input type="date" id="rangeStart" />
+          </div>
+          <div>
+            <label for="rangeEnd">Hasta</label>
+            <input type="date" id="rangeEnd" />
+          </div>
+        </div>
+        <div class="kpi-grid mt-12" id="reportKpis"></div>
+      </div>
+
+      <div class="card">
+        <h3>Top de productos vendidos</h3>
+        <div id="reportTopProducts"></div>
+      </div>
+
+      <div class="card">
+        <h3>Historial de ventas</h3>
+        <div id="reportSalesHistory"></div>
+      </div>
+
+      <div class="card">
+        <h3>Historial de compras (lotes)</h3>
+        <div id="reportPurchasesHistory"></div>
+      </div>
+    </section>
+
+    <!-- LIQUIDACIÓN -->
+    <section class="screen" id="screenSettlement" style="display:none;">
+      <div class="card">
+        <h2>Liquidación del periodo</h2>
+        <div class="filter-bar">
+          <button type="button" class="btn-chip active" data-setperiod="HOY">Hoy</button>
+          <button type="button" class="btn-chip" data-setperiod="SEMANA">Semana</button>
+          <button type="button" class="btn-chip" data-setperiod="MES">Mes</button>
+          <button type="button" class="btn-chip" data-setperiod="TODO">Todo</button>
+        </div>
+        <div id="settlementSummary" class="mt-12"></div>
+        <div id="settlementActionArea" class="mt-12"></div>
+      </div>
+
+      <div class="card">
+        <h3>Liquidaciones registradas</h3>
+        <div id="settlementLog"></div>
+      </div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section class="screen" id="screenSettings" style="display:none;">
+      <div class="card">
+        <h2>Reparto de utilidad</h2>
+        <div id="splitConfigBox">
+          <div class="grid-2">
+            <div>
+              <label for="sellerPctInput">% Vendedor</label>
+              <input type="number" id="sellerPctInput" min="0" max="100" step="1" />
+            </div>
+            <div>
+              <label>% Inversionista</label>
+              <input type="text" id="investorPctDisplay" readonly />
+            </div>
+          </div>
+          <button type="button" class="btn-primary btn-lg mt-12" id="btnSaveSplit">Guardar % de reparto</button>
+        </div>
+        <p class="muted" id="splitReadonlyMsg" style="display:none;">Solo el INVERSIONISTA puede modificar el % de reparto.</p>
+      </div>
+
+      <div class="card">
+        <h2>Cambiar PIN</h2>
+        <label for="changePinUserSelect">Usuario</label>
+        <select id="changePinUserSelect"></select>
+        <label for="newPinValue">Nuevo PIN (4 dígitos)</label>
+        <input type="password" id="newPinValue" inputmode="numeric" pattern="\d{4}" maxlength="4" placeholder="1234" />
+        <div class="error-box" id="pinChangeError" style="display:none;"></div>
+        <button type="button" class="btn-primary btn-lg mt-12" id="btnSavePin">Actualizar PIN</button>
+      </div>
+
+      <div class="card">
+        <h2>Respaldo y compartir</h2>
+        <div class="stack-gap">
+          <button type="button" class="btn-primary btn-lg" id="btnShareSummary">📤 Compartir resumen (WhatsApp)</button>
+          <button type="button" class="btn-secondary btn-lg" id="btnExportJson">⬇️ Exportar respaldo JSON</button>
+          <label class="btn-secondary btn-lg file-btn">
+            ⬆️ Importar respaldo JSON
+            <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
+          </label>
+          <button type="button" class="btn-secondary btn-lg" id="btnExportSalesCsv">📄 Exportar ventas CSV</button>
+          <button type="button" class="btn-secondary btn-lg" id="btnExportPurchasesCsv">📄 Exportar compras CSV</button>
+        </div>
+        <div id="settingsFeedback" class="info-box mt-12" style="display:none;"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL ANULAR / SOLICITAR ANULACIÓN -->
+  <div class="modal-backdrop" id="voidModal" style="display:none;">
+    <div class="modal-card">
+      <h3 id="voidModalTitle">Anular movimiento</h3>
+      <p id="voidModalDesc" class="muted"></p>
+      <label for="voidReasonInput">Motivo (obligatorio)</label>
+      <input type="text" id="voidReasonInput" maxlength="140" placeholder="Ej. Error de captura / cliente canceló" />
+      <div class="error-box" id="voidError" style="display:none;"></div>
+      <div class="row-gap mt-12">
+        <button type="button" class="btn-danger btn-lg flex-1" id="btnConfirmVoid">Confirmar</button>
+        <button type="button" class="btn-secondary btn-lg" id="btnCancelVoid">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

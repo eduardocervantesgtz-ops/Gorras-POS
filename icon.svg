@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#0f766e"/>
+  <path d="M112 276c0-78 64-136 144-136s144 58 144 136v28H112v-28z" fill="#ffffff"/>
+  <path d="M84 304h270c34 0 56 14 60 32H84v-32z" fill="#d1fae5"/>
+  <text x="256" y="420" text-anchor="middle" font-family="system-ui, sans-serif" font-size="68" font-weight="900" fill="#ffffff">POS</text>
+</svg>
