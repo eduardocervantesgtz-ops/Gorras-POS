@@ -27,42 +27,66 @@
     .pass .tag { color: #15803d; }
     .fail .tag { color: #b91c1c; }
     .summary { font-size: 20px; font-weight: 800; margin-bottom: 16px; }
+    .actions { margin-bottom: 16px; }
+    button {
+      font-size: 16px;
+      font-weight: 700;
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: none;
+      background: #0f766e;
+      color: #fff;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
   <h1>Pruebas Automatizadas — GORRAS POS v1.0</h1>
-  <div class="summary" id="summary">Ejecutando...</div>
+  <div class="summary" id="summary">Ejecutando pruebas...</div>
+  <div class="actions">
+    <button type="button" id="btnRerun">Volver a ejecutar T1–T8</button>
+  </div>
   <div id="results"></div>
 
+  <script>
+    window.__GORRAS_TEST_MODE__ = true;
+  </script>
   <script src="app.js"></script>
   <script>
-    window.addEventListener("DOMContentLoaded", () => {
-      document.getElementById("topbar")?.remove();
-      document.getElementById("appMain")?.remove();
-      document.getElementById("voidModal")?.remove();
-      runTests();
-    });
-
     function assertEqual(actual, expected, msg) {
       if (actual !== expected) {
         throw new Error(`${msg}: esperado ${JSON.stringify(expected)}, obtenido ${JSON.stringify(actual)}`);
       }
     }
 
+    function withTimeout(promise, ms, label) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`Tiempo agotado (${ms} ms) en ${label}`)), ms)
+        )
+      ]);
+    }
+
     async function runTests() {
       const resultsEl = document.getElementById("results");
-      const cases = [];
+      const summaryEl = document.getElementById("summary");
+      resultsEl.innerHTML = "";
+      summaryEl.textContent = "Ejecutando pruebas...";
 
+      const cases = [];
       function test(id, title, fn) {
         cases.push({ id, title, fn });
       }
 
+      // T1: costo real
       test("T1", "Costo real del lote (10 a $120 + $50 envío = $125.00 c/u)", () => {
         const unitCents = calcularCostoUnitarioReal(10, 12000, 5000);
         assertEqual(unitCents, 12500, "Costo unitario en centavos");
         assertEqual(formatMXN(unitCents), "$125.00", "Formato MXN");
       });
 
+      // T2: venta simple
       test("T2", "Venta simple con reparto 50/50", () => {
         const lote1 = {
           id: "b1",
@@ -90,6 +114,7 @@
         assertEqual(det.entregarInversionistaCents, 18750, "Entregar al inversionista");
       });
 
+      // T3: FIFO
       test("T3", "PEPS / FIFO entre dos lotes y remanente", () => {
         const loteA = {
           id: "a",
@@ -123,6 +148,7 @@
         assertEqual(bPart.restanteLote, 2, "Quedan 2 del lote B");
       });
 
+      // T4: sobreventa
       test("T4", "Bloqueo por sobreventa", () => {
         const lote = {
           id: "s1",
@@ -148,6 +174,7 @@
         assertEqual(stocks["p1"], 2, "Existencia intacta en 2");
       });
 
+      // T5: anulación
       test("T5", "Anulación restaura existencia, utilidad y fondo de recompra", () => {
         const lote = {
           id: "b1",
@@ -182,6 +209,7 @@
         assertEqual(utilPeriodo, 0, "Utilidad del periodo $0");
       });
 
+      // T6: fondo
       test("T6", "Compra desde FONDO_RECOMPRA ajusta fondo sin alterar total invertido", () => {
         const lote1 = {
           id: "b1",
@@ -226,6 +254,7 @@
         assertEqual(invertido, 125000, "Total invertido sin cambios ($1,250.00)");
       });
 
+      // T7: centavos
       test("T7", "Residuo de centavos asignado a la última pieza (3 por $100.00)", () => {
         const lote100 = {
           id: "lot100",
@@ -268,78 +297,107 @@
         assertEqual(suma, 10000, "Suma exacta = $100.00");
       });
 
+      // T8: respaldo aislado en BD de pruebas (gorras_pos_test_db) para no tocar datos reales
       test("T8", "Respaldo JSON exportar, borrar e importar con totales idénticos", async () => {
-        await dbClearAll();
-        const u1 = { id: "u1", nombre: "Inv", rol: "INVERSIONISTA", pinHash: hashPin("1111") };
-        const u2 = { id: "u2", nombre: "Ven", rol: "VENDEDOR", pinHash: hashPin("2222") };
-        const prod = { id: "pr1", nombre: "Gorra Test", modeloColor: "Roja", fotoDataUrl: "", precioSugeridoCents: 20000, stockMinimo: 1, activo: true };
-        const buy = {
-          id: "pu1",
-          fecha: "2026-02-01",
-          createdAt: "2026-02-01T10:00:00Z",
-          productoId: "pr1",
-          cantidad: 4,
-          precioUnitarioCents: 10000,
-          gastosExtraCents: 0,
-          costoUnitarioCents: 10000,
-          totalLoteCents: 40000,
-          origenDinero: "INVERSION_NUEVA",
-          estado: "ACTIVA"
-        };
-        const sale = {
-          id: "sa1",
-          fecha: "2026-02-02",
-          createdAt: "2026-02-02T10:00:00Z",
-          estado: "ACTIVA",
-          items: [{ productoId: "pr1", cantidad: 2, precioUnitarioVentaCents: 20000 }],
-          totalCobradoCents: 40000,
-          costoAplicadoCents: 20000,
-          recompraCents: 20000,
-          utilidadCents: 20000,
-          reparto: { vendedorCents: 10000, inversionistaUtilidadCents: 10000, entregarInversionistaCents: 30000 }
-        };
+        setDatabaseName("gorras_pos_test_db");
+        try {
+          await withTimeout(dbClearAll(), 4000, "limpieza inicial IndexedDB");
 
-        await dbPut("users", u1);
-        await dbPut("users", u2);
-        await dbPut("products", prod);
-        await dbPut("purchases", buy);
-        await dbPut("sales", sale);
-        await dbPut("settings", { id: "main", sellerPct: 50 });
+          const u1 = { id: "u1", nombre: "Inv", rol: "INVERSIONISTA", pinHash: hashPin("1111") };
+          const u2 = { id: "u2", nombre: "Ven", rol: "VENDEDOR", pinHash: hashPin("2222") };
+          const prod = {
+            id: "pr1",
+            nombre: "Gorra Test",
+            modeloColor: "Roja",
+            fotoDataUrl: "",
+            precioSugeridoCents: 20000,
+            stockMinimo: 1,
+            activo: true
+          };
+          const buy = {
+            id: "pu1",
+            fecha: "2026-02-01",
+            createdAt: "2026-02-01T10:00:00Z",
+            productoId: "pr1",
+            cantidad: 4,
+            precioUnitarioCents: 10000,
+            gastosExtraCents: 0,
+            costoUnitarioCents: 10000,
+            totalLoteCents: 40000,
+            origenDinero: "INVERSION_NUEVA",
+            estado: "ACTIVA"
+          };
+          const sale = {
+            id: "sa1",
+            fecha: "2026-02-02",
+            createdAt: "2026-02-02T10:00:00Z",
+            estado: "ACTIVA",
+            items: [{ productoId: "pr1", cantidad: 2, precioUnitarioVentaCents: 20000 }],
+            totalCobradoCents: 40000,
+            costoAplicadoCents: 20000,
+            recompraCents: 20000,
+            utilidadCents: 20000,
+            reparto: {
+              vendedorCents: 10000,
+              inversionistaUtilidadCents: 10000,
+              entregarInversionistaCents: 30000
+            }
+          };
 
-        await loadAllData();
-        const beforeFondo = calcularFondoRecompra(state.sales, state.purchases);
-        const beforeInv = calcularTotalInvertido(state.purchases);
-        const beforeVal = calcularInventarioValorizado(state.products, state.purchases, state.sales).totalCents;
+          await withTimeout(
+            Promise.all([
+              dbPut("users", u1),
+              dbPut("users", u2),
+              dbPut("products", prod),
+              dbPut("purchases", buy),
+              dbPut("sales", sale),
+              dbPut("settings", { id: "main", sellerPct: 50 })
+            ]),
+            4000,
+            "escritura inicial"
+          );
 
-        const backupJson = JSON.stringify({
-          users: state.users,
-          products: state.products,
-          purchases: state.purchases,
-          sales: state.sales,
-          settings: [state.settings],
-          settlements: state.settlements
-        });
+          await withTimeout(loadAllData(), 4000, "lectura inicial");
+          const beforeFondo = calcularFondoRecompra(state.sales, state.purchases);
+          const beforeInv = calcularTotalInvertido(state.purchases);
+          const beforeVal = calcularInventarioValorizado(state.products, state.purchases, state.sales).totalCents;
 
-        await dbClearAll();
-        await loadAllData();
-        assertEqual(state.sales.length, 0, "Datos borrados");
+          const backupJson = JSON.stringify({
+            users: state.users,
+            products: state.products,
+            purchases: state.purchases,
+            sales: state.sales,
+            settings: [state.settings],
+            settlements: state.settlements
+          });
 
-        const restored = JSON.parse(backupJson);
-        for (const x of restored.users) await dbPut("users", x);
-        for (const x of restored.products) await dbPut("products", x);
-        for (const x of restored.purchases) await dbPut("purchases", x);
-        for (const x of restored.sales) await dbPut("sales", x);
-        for (const x of restored.settings) await dbPut("settings", x);
-        for (const x of restored.settlements) await dbPut("settlements", x);
+          await withTimeout(dbClearAll(), 4000, "borrado de datos");
+          await withTimeout(loadAllData(), 4000, "verificación vacío");
+          assertEqual(state.sales.length, 0, "Datos borrados");
 
-        await loadAllData();
-        assertEqual(calcularFondoRecompra(state.sales, state.purchases), beforeFondo, "Fondo idéntico");
-        assertEqual(calcularTotalInvertido(state.purchases), beforeInv, "Total invertido idéntico");
-        assertEqual(
-          calcularInventarioValorizado(state.products, state.purchases, state.sales).totalCents,
-          beforeVal,
-          "Inventario valorizado idéntico"
-        );
+          const restored = JSON.parse(backupJson);
+          const writes = [
+            ...restored.users.map((x) => dbPut("users", x)),
+            ...restored.products.map((x) => dbPut("products", x)),
+            ...restored.purchases.map((x) => dbPut("purchases", x)),
+            ...restored.sales.map((x) => dbPut("sales", x)),
+            ...restored.settings.map((x) => dbPut("settings", x)),
+            ...restored.settlements.map((x) => dbPut("settlements", x))
+          ];
+          await withTimeout(Promise.all(writes), 4000, "importación JSON");
+
+          await withTimeout(loadAllData(), 4000, "lectura post-importación");
+          assertEqual(calcularFondoRecompra(state.sales, state.purchases), beforeFondo, "Fondo idéntico");
+          assertEqual(calcularTotalInvertido(state.purchases), beforeInv, "Total invertido idéntico");
+          assertEqual(
+            calcularInventarioValorizado(state.products, state.purchases, state.sales).totalCents,
+            beforeVal,
+            "Inventario valorizado idéntico"
+          );
+        } finally {
+          await dbDeleteCurrentDatabase();
+          setDatabaseName("gorras_pos_db");
+        }
       });
 
       let passed = 0;
@@ -357,7 +415,14 @@
         resultsEl.appendChild(div);
       }
 
-      document.getElementById("summary").textContent = `Resultado: ${passed} / ${cases.length} pruebas en PASS`;
+      summaryEl.textContent = `Resultado: ${passed} / ${cases.length} pruebas en PASS`;
+    }
+
+    document.getElementById("btnRerun").addEventListener("click", runTests);
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", runTests);
+    } else {
+      runTests();
     }
   </script>
 </body>

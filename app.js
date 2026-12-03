@@ -3,8 +3,16 @@
    Todo dinero en centavos MXN (enteros). Fechas en ISO AAAA-MM-DD.
    ========================================================================== */
 
-const DB_NAME = "gorras_pos_db";
+let DB_NAME = "gorras_pos_db";
 const DB_VERSION = 1;
+let _dbPromise = null;
+
+function setDatabaseName(name) {
+  if (name && name !== DB_NAME) {
+    DB_NAME = name;
+    _dbPromise = null;
+  }
+}
 
 function uid(prefix = "id") {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -313,11 +321,12 @@ function getPeriodRange(period, customStart, customEnd, refDateISO = todayISO())
 }
 
 /* ==========================================================================
-   CAPA INDEXEDDB
+   CAPA INDEXEDDB (con conexión única y cierre limpio en versionchange)
    ========================================================================== */
 
 function openDB() {
-  return new Promise((resolve, reject) => {
+  if (_dbPromise) return _dbPromise;
+  _dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
@@ -328,9 +337,24 @@ function openDB() {
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        _dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      _dbPromise = null;
+      reject(req.error);
+    };
+    req.onblocked = () => {
+      _dbPromise = null;
+      reject(new Error("IndexedDB bloqueada por otra pestaña abierta."));
+    };
   });
+  return _dbPromise;
 }
 
 async function dbGetAll(storeName) {
@@ -350,22 +374,39 @@ async function dbPut(storeName, value) {
     const tx = db.transaction(storeName, "readwrite");
     const store = tx.objectStore(storeName);
     const req = store.put(value);
-    req.onsuccess = () => resolve(value);
+    tx.oncomplete = () => resolve(value);
     req.onerror = () => reject(req.error);
+    tx.onerror = () => reject(tx.error);
   });
 }
 
 async function dbClearAll() {
   const db = await openDB();
   const stores = ["users", "products", "purchases", "sales", "settings", "settlements"];
-  for (const name of stores) {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(name, "readwrite");
-      const req = tx.objectStore(name).clear();
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, "readwrite");
+    for (const name of stores) {
+      tx.objectStore(name).clear();
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function dbDeleteCurrentDatabase() {
+  if (_dbPromise) {
+    try {
+      const db = await _dbPromise;
+      db.close();
+    } catch (_) {}
+    _dbPromise = null;
   }
+  return new Promise((resolve) => {
+    const req = indexedDB.deleteDatabase(DB_NAME);
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+    req.onblocked = () => resolve();
+  });
 }
 
 /* ==========================================================================
@@ -482,7 +523,9 @@ async function loadAllData() {
 }
 
 function updateTopbar() {
-  document.getElementById("screenTitle").textContent = SCREEN_TITLES[state.screen] || "GORRAS POS";
+  const titleEl = document.getElementById("screenTitle");
+  if (!titleEl) return;
+  titleEl.textContent = SCREEN_TITLES[state.screen] || "GORRAS POS";
   const sessionEl = document.getElementById("sessionInfo");
   const btnLock = document.getElementById("btnLock");
   const btnBack = document.getElementById("btnBack");
@@ -1661,7 +1704,7 @@ function escapeHtml(str) {
 }
 
 /* ==========================================================================
-   INICIALIZACIÓN Y EVENTOS
+   INICIALIZACIÓN Y EVENTOS (solo si existe #appMain en el DOM)
    ========================================================================== */
 
 function bindEvents() {
@@ -1790,6 +1833,7 @@ async function registerServiceWorker() {
 }
 
 async function initApp() {
+  if (!document.getElementById("appMain")) return;
   bindEvents();
   await registerServiceWorker();
   await loadAllData();
@@ -1801,8 +1845,10 @@ async function initApp() {
   }
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initApp);
-} else {
-  initApp();
+if (!window.__GORRAS_TEST_MODE__) {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initApp);
+  } else {
+    initApp();
+  }
 }
